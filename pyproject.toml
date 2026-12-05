@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "escavador-toolkit"
+version = "0.1.0"
+description = "Independent workflow toolkit for the Escavador API"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = ["escavador>=0.11.2,<0.12", "httpx>=0.27,<1"]
+
+[project.optional-dependencies]
+data = ["pandas>=2"]
+dev = ["pytest>=8", "ruff", "build", "twine"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
