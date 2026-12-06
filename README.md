@@ -2,8 +2,8 @@
 
 Independent Python toolkit for the Escavador Business API, built on the
 [official Escavador SDK](https://github.com/Escavador/escavador-python).
-It is not affiliated with Escavador. Version 0.1.0 is under development and
-has not been published to PyPI.
+It is not affiliated with Escavador. See the [changelog](CHANGELOG.md) and
+[release checklist](docs/release-checklist.md).
 
 ## Install from a checkout
 
@@ -13,7 +13,7 @@ python -m pip install .
 python -m pip install ".[data]"
 ```
 
-Requires Python 3.10 or later. Set `ESCAVADOR_API_KEY` in your environment
+Requires Python 3.10 or later. The CI matrix tests Python 3.10–3.13. Set `ESCAVADOR_API_KEY` in your environment
 before running the example. Supply an authorized CPF at runtime; do not put
 identifiers or API keys in source files, shell history, or examples.
 
@@ -42,7 +42,7 @@ def search(cpf: str):
   or limited run can still contain records or partial movement histories.
   `result.to_dict()`, `to_json()` and optional `to_dataframe()` explicitly
   export sensitive data. Default object representations omit the records.
-- `client.balance()` reads available credits through the official SDK.
+- `client.balance()` reads available credits from the provider.
   `Limits` bounds attempted operations, not money or credits. Search defaults
   to at most 25 attempts and allows at most 5 explicit batch monitors. The
   toolkit does not retry provider operations.
@@ -57,8 +57,8 @@ monitors. After the first ambiguous or failed monitor submission, the batch
 stops. If creation times out, check existing monitors before deciding what to
 do. Call `client.monitors.find_by_process(cnj)` or
 `client.monitors.find_by_cpf(cpf)` with optional `Limits(max_requests=...)`.
-These methods use GET only and return matching monitor IDs, the number of
-requests attempted, and sanitized issues. They never resubmit a creation.
+These methods use GET only and return a `MonitorLookup` with `matching_ids`,
+`requests_attempted`, `issues` and `status`. They never resubmit a creation.
 
 A `found` result confirms one matching monitor was visible, not which request
 created it or whether it is active. `not_found`, `multiple_matches`, and
@@ -79,8 +79,8 @@ finite per-request timeout (20 seconds by default, configurable via
 `EscavadorClient(timeout=...)`). It does not follow redirects or retry
 requests. The timeout is not a total workflow deadline; use request limits
 to bound the number of pages fetched. Local tests intercept all Escavador
-requests and use synthetic cases. No live API verification, real CPF,
-production token, or credit consumption is required for tests.
+requests and use synthetic cases. Passing these tests does not verify live
+provider behavior, the charges for a request, or the activation of a monitor.
 
 References: [V2 process search](https://api.escavador.com/v2/docs/consulta-de-processos),
 [V2 new-process monitors](https://api.escavador.com/v2/docs/monitoramento-de-novos-processos),
