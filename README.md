@@ -61,13 +61,15 @@ A provider status of `PENDENTE` is not confirmation that the case was located.
 
 This toolkit does not authorize access to personal data. Use only an approved
 purpose and authorized identifiers. Do not log returned records or enable
-verbose SDK HTTP logging on real identifiers. Consult the provider for
+verbose HTTP logging on real identifiers. Consult the provider for
 [costs and usage rules](https://api.escavador.com/v2/docs/).
 
-The SDK owns the read transport (including its timeout behavior and
-process-global credential setting); avoid using unrelated SDK clients
-concurrently in the same process. Monitor calls use separate HTTPS requests
-with a timeout and no redirect following. Local tests intercept all Escavador
+The official SDK supplies the process and movement models. The toolkit owns
+HTTPS requests so it can retain pagination links on empty pages and apply a
+finite per-request timeout (20 seconds by default, configurable via
+`EscavadorClient(timeout=...)`). It does not follow redirects or retry
+requests. The timeout is not a total workflow deadline; use request limits
+to bound the number of pages fetched. Local tests intercept all Escavador
 requests and use synthetic cases. No live API verification, real CPF,
 production token, or credit consumption is required for tests.
 

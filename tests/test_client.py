@@ -1,10 +1,8 @@
 """Offline route/response tests using the actual pinned SDK and synthetic fixtures."""
 import json
-from urllib.parse import urlsplit
 
 import httpx
 import pytest
-import requests
 
 from escavador_toolkit import EscavadorClient, EscavadorError, Limits, ProcessFilters
 
@@ -47,21 +45,21 @@ def case(cnj, title="Synthetic labor party", category="Trabalhista"):
 
 
 @pytest.fixture
-def simulated(monkeypatch):
+def simulated():
     sdk_calls, monitor_calls = [], []
     sdk_responses, monitor_responses = [], []
 
-    def sdk_request(self, *, method, url, params, headers, **kwargs):
-        parsed = urlsplit(url)
-        assert (parsed.scheme, parsed.netloc) == ("https", "api.escavador.com")
-        sdk_calls.append((method, parsed.path, parsed.query, params, headers["Authorization"]))
-        assert sdk_responses, "Unexpected SDK call"
+    def mock_read(request):
+        assert (request.url.scheme, request.url.host) == ("https", "api.escavador.com")
+        assert request.method == "GET"
+        sdk_calls.append((request.method, request.url.path, request.url.query.decode(),
+                          dict(request.url.params), request.headers["Authorization"],
+                          request.extensions["timeout"]))
+        assert sdk_responses, "Unexpected read call"
         code, body = sdk_responses.pop(0)
-        response = requests.Response()
-        response.status_code = code
-        response.headers["Content-Type"] = "application/json"
-        response._content = json.dumps(body).encode("utf-8")
-        return response
+        if code is None:
+            raise httpx.ReadTimeout("sensitive fixture", request=request)
+        return httpx.Response(code, json=body)
 
     def mock_monitor(request):
         assert request.url.host == "api.escavador.com"
@@ -71,15 +69,18 @@ def simulated(monkeypatch):
         code, body = monitor_responses.pop(0)
         return httpx.Response(code, json=body)
 
-    monkeypatch.setattr(requests.Session, "request", sdk_request)
-    return sdk_responses, monitor_responses, sdk_calls, monitor_calls, httpx.MockTransport(mock_monitor)
+    def transports(api_key, **kwargs):
+        return EscavadorClient(api_key, read_transport=httpx.MockTransport(mock_read),
+                               monitor_transport=httpx.MockTransport(mock_monitor), **kwargs)
+
+    return sdk_responses, monitor_responses, sdk_calls, monitor_calls, transports
 
 
 def test_header_pagination_and_filtering_with_no_writes(simulated):
     sdk, _, calls, posts, transport = simulated
     sdk.extend([(200, data([case(CNJ1)], BASE + SEARCH + "?cursor=second")),
                 (200, data([case(CNJ1), case(CNJ2, category="Cível")]))])
-    with EscavadorClient("test-only", monitor_transport=transport) as client:
+    with transport("test-only") as client:
         result = client.processes.by_cpf(CPF, filters=ProcessFilters(
             type_include=("Trabalhista",), involved_include=("parte ficticia",),
             description_include=("ferias",),
@@ -87,7 +88,7 @@ def test_header_pagination_and_filtering_with_no_writes(simulated):
     assert result.complete and result.requests_attempted == 2
     assert result.records[0].movements is None
     assert [row.header["numero_cnj"] for row in result.records] == [CNJ1]
-    assert calls[0][3] == {"cpf_cnpj": CPF, "incluir_homonimos": 0}
+    assert calls[0][3] == {"cpf_cnpj": CPF, "incluir_homonimos": "0"}
     assert calls[1][2] == "cursor=second"
     assert all(c[4] == "Bearer test-only" for c in calls)
     assert not posts
@@ -100,7 +101,7 @@ def test_full_movements_and_exports(simulated):
                 (200, data([{"id": 1, "data": "2000-01-01", "conteudo": "Primeiro"}],
                            BASE + MOVEMENTS + "?cursor=next")),
                 (200, data([{"id": 2, "data": "2000-01-02", "conteudo": "Segundo"}]))])
-    with EscavadorClient("test-only", monitor_transport=transport) as client:
+    with transport("test-only") as client:
         result = client.processes.by_cpf(CPF, detail="full")
     assert result.complete and result.requests_attempted == 3
     assert [row["id"] for row in result.records[0].movements] == [1, 2]
@@ -118,7 +119,7 @@ def test_partial_history_kept_and_batch_never_started(simulated):
     sdk.extend([(200, data([case(CNJ1)])),
                 (200, data([{"id": 1, "data": "2000-01-01"}], BASE + MOVEMENTS + "?cursor=next")),
                 (503, {"message": "sensitive fake text"})])
-    with EscavadorClient("test-only", monitor_transport=transport) as client:
+    with transport("test-only") as client:
         result = client.processes.by_cpf(CPF, detail="full", monitor=True)
     assert not result.complete and result.issues[0].status == 503
     assert result.issues[0].process_index == 0
@@ -132,7 +133,7 @@ def test_search_limit_and_batch_limit_prevent_writes(simulated):
     sdk, _, calls, posts, transport = simulated
     sdk.extend([(200, data([case(CNJ1)], BASE + SEARCH + "?cursor=next")),
                 (200, data([case(CNJ1), case(CNJ2)]))])
-    with EscavadorClient("test-only", monitor_transport=transport) as client:
+    with transport("test-only") as client:
         search_limit = client.processes.by_cpf(CPF, monitor=True, limits=Limits(max_requests=1))
         batch_limit = client.processes.by_cpf(CPF, monitor=True, limits=Limits(max_monitors=1))
     assert search_limit.issues[0].reason == "request_limit"
@@ -145,7 +146,7 @@ def test_explicit_monitor_routes_and_filtered_batch(simulated):
     sdk.append((200, data([case(CNJ1), case(CNJ2, category="Cível")])))
     remote.extend([(201, {"id": 1, "termo": CPF}), (201, {"id": 2, "status": "PENDENTE"}),
                    (201, {"id": 3, "status": "PENDENTE"})])
-    with EscavadorClient("test-only", monitor_transport=transport) as client:
+    with transport("test-only") as client:
         assert client.monitors.by_cpf(CPF) == {"id": 1}
         assert client.monitors.by_process(CNJ1)["status"] == "PENDENTE"
         batch = client.processes.by_cpf(CPF, monitor=True, filters=ProcessFilters(
@@ -164,7 +165,7 @@ def test_failed_monitor_not_retried_and_following_writes_skipped(simulated):
     sdk, remote, _, posts, transport = simulated
     sdk.append((200, data([case(CNJ1), case(CNJ2)])))
     remote.extend([(503, {"sensitive": CPF}), (429, {"detail": CPF})])
-    with EscavadorClient("test-only", monitor_transport=transport) as client:
+    with transport("test-only") as client:
         batch = client.processes.by_cpf(CPF, monitor=True)
         assert len(posts) == 1
         with pytest.raises(EscavadorError) as caught:
@@ -179,7 +180,7 @@ def test_repeated_cursor_and_invalid_input_guard(simulated):
     sdk, _, calls, posts, transport = simulated
     cursor = BASE + SEARCH + "?cursor=duplicate"
     sdk.extend([(200, data([case(CNJ1)], cursor)), (200, data([case(CNJ1)], cursor))])
-    with EscavadorClient("test-only", monitor_transport=transport) as client:
+    with transport("test-only") as client:
         result = client.processes.by_cpf(CPF)
         with pytest.raises(ValueError):
             client.processes.by_cpf("00000000000")
@@ -196,7 +197,7 @@ def test_empty_first_search_page_with_cursor(simulated):
                    envolvido_encontrado={"nome": "Pessoa Fictícia", "quantidade_processos": 1})),
         (200, data([case(CNJ1)])),
     ])
-    with EscavadorClient("test-only", monitor_transport=transport) as client:
+    with transport("test-only") as client:
         result = client.processes.by_cpf(CPF)
     assert result.complete and len(result.records) == 1 and len(calls) == 2
 
@@ -207,8 +208,8 @@ def test_balance_and_sdk_key_isolation(simulated):
     sdk, _, calls, _, transport = simulated
     sdk.extend([(200, {"quantidade_creditos": 12}), (200, {"quantidade_creditos": 7})])
     saved = api.__APIKEY__
-    with (EscavadorClient("test-a", monitor_transport=transport) as first,
-          EscavadorClient("test-b", monitor_transport=transport) as second):
+    with (transport("test-a") as first,
+          transport("test-b") as second):
         assert first.balance()["quantidade_creditos"] == 12
         assert second.balance()["quantidade_creditos"] == 7
     assert api.__APIKEY__ == saved
@@ -216,3 +217,44 @@ def test_balance_and_sdk_key_isolation(simulated):
         ("/api/v1/quantidade-creditos", "Bearer test-a"),
         ("/api/v1/quantidade-creditos", "Bearer test-b"),
     ]
+
+@pytest.mark.parametrize("route", [SEARCH, MOVEMENTS])
+def test_empty_intermediate_pages_keep_continuation(simulated, route):
+    sdk, _, calls, posts, transport = simulated
+    if route == MOVEMENTS:
+        sdk.append((200, data([case(CNJ1)])))
+        row = {"id": 7, "data": "2000-01-01"}
+    else:
+        row = case(CNJ1)
+    sdk.extend([(200, data([], BASE + route + "?cursor=first")),
+                (200, data([], route + "?cursor=%2B%2F%3D")),
+                (200, data([row]))])
+    with transport("test-only") as client:
+        result = client.processes.by_cpf(CPF, detail="full" if route == MOVEMENTS else "header")
+    assert result.complete and len(result.records) == 1 and not posts
+    if route == MOVEMENTS:
+        assert result.records[0].movements[0]["id"] == 7
+    assert [c[2] for c in calls[-2:]] == ["cursor=first", "cursor=%2B%2F%3D"]
+
+
+def test_read_timeout_is_bounded_and_no_monitor_starts(simulated):
+    sdk, _, calls, posts, transport = simulated
+    sdk.extend([(200, data([case(CNJ1)], BASE + SEARCH + "?cursor=second")), (None, None)])
+    with transport("test-only", timeout=1.25) as client:
+        result = client.processes.by_cpf(CPF, monitor=True)
+    assert len(result.records) == 1 and not result.complete and not posts
+    assert all(call[5]["read"] == 1.25 for call in calls)
+    assert result.issues[0].reason == "provider_error"
+    assert "sensitive fixture" not in result.to_json()
+
+
+@pytest.mark.parametrize("next_link", [
+    "https://invalid.example/api/v2/envolvido/processos?cursor=wrong",
+    "/api/v2/other?cursor=wrong",
+])
+def test_wrong_cursor_does_not_trigger_http_request(simulated, next_link):
+    sdk, _, calls, posts, transport = simulated
+    sdk.append((200, data([case(CNJ1)], next_link)))
+    with transport("test-only") as client:
+        result = client.processes.by_cpf(CPF, monitor=True)
+    assert not result.complete and len(calls) == 1 and not posts

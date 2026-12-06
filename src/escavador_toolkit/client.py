@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 import json
 import os
+from math import isfinite
 import re
 from typing import Any
 
@@ -238,25 +239,29 @@ class _Monitors:
 
 
 class EscavadorClient:
-    """Compose the official SDK and V2 monitor calls.
+    """Compose official SDK models and Escavador HTTP calls.
 
     Set ESCAVADOR_API_KEY or pass a token. Never pass production tokens to tests.
-    The HTTP timeout applies to monitor requests; SDK reads use SDK behavior.
+    The timeout applies to each HTTP request, not the whole workflow.
     """
 
     def __init__(self, api_key: str | None = None, *, timeout: float = 20.0,
-                 monitor_transport: httpx.BaseTransport | None = None, _adapter=None):
+                 monitor_transport: httpx.BaseTransport | None = None,
+                 read_transport: httpx.BaseTransport | None = None, _adapter=None):
+        if not isfinite(timeout) or timeout <= 0:
+            raise ValueError("timeout must be finite and positive")
         if _adapter is None:
             token = api_key if api_key is not None else os.getenv("ESCAVADOR_API_KEY")
             if not isinstance(token, str) or not token.strip():
                 raise ValueError("Set ESCAVADOR_API_KEY or provide api_key")
-            _adapter = OfficialSDKAdapter(token.strip(), timeout=timeout, transport=monitor_transport)
+            _adapter = OfficialSDKAdapter(token.strip(), timeout=timeout, transport=monitor_transport,
+                                          read_transport=read_transport)
         self._adapter = _adapter
         self.processes = _Processes(_adapter)
         self.monitors = _Monitors(_adapter)
 
     def balance(self) -> dict[str, Any]:
-        """Read available credits through the official SDK without estimating prices."""
+        """Read available credits without estimating prices."""
         return self._adapter.balance()
 
     def close(self) -> None:
