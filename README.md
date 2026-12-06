@@ -54,7 +54,16 @@ or `client.monitors.by_process(cnj)` to monitor a single process. To monitor
 only the cases matched by the search, explicitly pass `monitor=True` to
 `by_cpf`. A partial search or a batch over the limits does not create any
 monitors. After the first ambiguous or failed monitor submission, the batch
-stops. Reconcile any uncertain creation in Escavador before resubmitting.
+stops. If creation times out, check existing monitors before deciding what to
+do. Call `client.monitors.find_by_process(cnj)` or
+`client.monitors.find_by_cpf(cpf)` with optional `Limits(max_requests=...)`.
+These methods use GET only and return matching monitor IDs, the number of
+requests attempted, and sanitized issues. They never resubmit a creation.
+
+A `found` result confirms one matching monitor was visible, not which request
+created it or whether it is active. `not_found`, `multiple_matches`, and
+`incomplete` do not resolve an ambiguous creation; do not automatically
+resubmit on any of them.
 A provider status of `PENDENTE` is not confirmation that the case was located.
 
 ## Validation boundaries
