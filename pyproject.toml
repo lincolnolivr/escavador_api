@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "escavador-toolkit"
-version = "0.1.0"
+version = "1.0.0"
 description = "Independent workflow toolkit for the Escavador API"
 readme = "README.md"
 license = "MIT"
