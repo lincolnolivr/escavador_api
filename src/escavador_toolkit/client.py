@@ -63,6 +63,24 @@ class SearchIssue:
     process_index: int | None = None
 
 
+@dataclass(frozen=True)
+class MonitorLookup:
+    """Sanitized evidence of existing monitors, never proof of which POST created one."""
+
+    matching_ids: tuple[int, ...]
+    issues: tuple[SearchIssue, ...]
+    requests_attempted: int
+
+    @property
+    def status(self) -> str:
+        """Return found, multiple_matches, not_found, or incomplete."""
+        if self.issues:
+            return "incomplete"
+        if len(self.matching_ids) == 1:
+            return "found"
+        return "multiple_matches" if self.matching_ids else "not_found"
+
+
 @dataclass
 class ProcessRecord:
     """A source header and the movements retrieved so far, if requested."""
@@ -236,6 +254,44 @@ class _Monitors:
     def by_process(self, cnj: str) -> dict[str, Any]:
         """Explicitly create a process monitor, preserving its provider status."""
         return self._adapter.monitor_process(_cnj(cnj))
+
+
+    def _find(self, target: str, normalize: Callable[[str], str], match_field: str,
+              first: Callable[[], Page], operation: str, limits: Limits | None) -> MonitorLookup:
+        search = _Search(limits or Limits())
+        ids: dict[int, None] = {}
+        invalid_row = False
+        for row in search.pages(first, operation):
+            value = row.get(match_field)
+            if not isinstance(value, str):
+                invalid_row = True
+                continue
+            try:
+                same_target = normalize(value) == target
+            except ValueError:
+                # Term lists contain names as well as documents.
+                invalid_row = invalid_row or match_field != "termo"
+                continue
+            if same_target:
+                monitor_id = row.get("id")
+                if type(monitor_id) is int and monitor_id > 0:
+                    ids[monitor_id] = None
+                else:
+                    invalid_row = True
+        if invalid_row:
+            search.result.issues.append(SearchIssue(operation, "invalid_monitor_record"))
+        return MonitorLookup(tuple(ids), tuple(search.result.issues),
+                             search.result.requests_attempted)
+
+    def find_by_cpf(self, cpf: str, *, limits: Limits | None = None) -> MonitorLookup:
+        """Find existing exact CPF monitors by bounded GETs. Never create or retry."""
+        return self._find(_cpf(cpf), _cpf, "termo", self._adapter.list_cpf_monitors,
+                          "list_cpf_monitors", limits)
+
+    def find_by_process(self, cnj: str, *, limits: Limits | None = None) -> MonitorLookup:
+        """Find existing CNJ monitors by bounded GETs. Never create or retry."""
+        return self._find(_cnj(cnj), _cnj, "numero", self._adapter.list_process_monitors,
+                          "list_process_monitors", limits)
 
 
 class EscavadorClient:
