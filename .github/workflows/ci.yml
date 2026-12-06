@@ -13,12 +13,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install ".[dev,data]"
-      - run: python -m pytest
+      - run: python -m pip install build twine
       - run: python -m build
-      - run: python -m twine check dist/*
-      - name: Smoke-test wheel in a fresh environment
+      - run: python -m twine check --strict dist/*
+      - name: Run the offline suite against the installed wheel
         run: |
-          python -m venv "$RUNNER_TEMP/escavador-wheel"
-          "$RUNNER_TEMP/escavador-wheel/bin/python" -m pip install dist/*.whl
-          "$RUNNER_TEMP/escavador-wheel/bin/python" -c "from escavador_toolkit import EscavadorClient, ProcessFilters"
+          wheel_env="$RUNNER_TEMP/escavador-wheel"
+          python -m venv "$wheel_env"
+          wheel=( "$PWD"/dist/*.whl )
+          "$wheel_env/bin/python" -m pip install pytest "${wheel[0]}[data]"
+          mkdir "$RUNNER_TEMP/escavador-test"
+          cp -R tests "$RUNNER_TEMP/escavador-test/"
+          cd "$RUNNER_TEMP/escavador-test"
+          "$wheel_env/bin/python" -m pytest -q
+      - name: Install the sdist in a fresh environment
+        run: |
+          sdist_env="$RUNNER_TEMP/escavador-sdist"
+          python -m venv "$sdist_env"
+          "$sdist_env/bin/python" -m pip install dist/*.tar.gz
+          cd "$RUNNER_TEMP"
+          "$sdist_env/bin/python" -c "from escavador_toolkit import EscavadorClient, ProcessFilters"
