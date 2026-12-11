@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## 1.0.0 (2026-12-11)
 
 - Search cases by exact CPF, without homonym expansion; filter by party,
   process type, or description. Read headers alone or include available
